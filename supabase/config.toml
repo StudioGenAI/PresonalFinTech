@@ -1,0 +1,4 @@
+project_id = "fwttvikaaqumwnymxjya"
+
+[functions.refresh-market-prices]
+verify_jwt = true
