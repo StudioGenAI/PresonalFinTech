@@ -39,17 +39,19 @@ export default function App() {
   useEffect(() => {
     if (!supabase) return;
     let live = true;
+    let initialSessionResolved = false;
     const { data: listener } = supabase.auth.onAuthStateChange((_event,next) => {
       if (!live) return;
       setData(emptyData);
       setError("");
       setNotice("");
       setSession(next);
-      setReady(true);
+      if (initialSessionResolved) setReady(true);
     });
     supabase.auth.getSession().then(({data:result,error:sessionError}) => {
       if (!live) return;
       if (sessionError) setError(sessionError.message);
+      initialSessionResolved = true;
       setSession(result.session);
       setReady(true);
     }).catch(e => {
