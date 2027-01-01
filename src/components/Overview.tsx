@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Activity, Banknote, ChartNoAxesCombined, Plus } from "lucide-react";
 import type { PortfolioData } from "../types";
 import { allocationByClass, money, summarizePortfolio } from "../lib/finance";
@@ -8,7 +8,7 @@ type Props = { data: PortfolioData; onAdd: (kind: "holding" | "transaction" | "c
 const colors = ["#6ca68a", "#b4c9a5", "#d6a86b", "#879ac0", "#c18d9d"];
 
 export function Overview({ data, onAdd }: Props) {
-  const summary = useMemo(() => summarizePortfolio(data), [data]);
+  const [addOpen,setAddOpen] = useState(false);\n  const summary = useMemo(() => summarizePortfolio(data), [data]);
   const allocation = useMemo(() => allocationByClass(data), [data]);
   return <div className="page-stack">
     <div className="page-heading"><div><h1>Overview</h1><p>Your portfolio at a glance.</p></div><div className="add-menu">
