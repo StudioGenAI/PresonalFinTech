@@ -1,4 +1,4 @@
-import { Activity, ChartNoAxesCombined, LayoutDashboard, Landmark, LogOut, Menu, X } from "lucide-react";
+import { Activity, ChartNoAxesCombined, LayoutDashboard, Landmark, LogOut, X } from "lucide-react";
 
 type Props = {
   active: string;
