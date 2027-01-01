@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
-import type { AssetClass, PortfolioData, TransactionType } from "./types";
+import type { PortfolioData, TransactionType } from "./types";
 import { addAssetAccount, addHolding, addTransaction, demoData, loadPortfolio } from "./lib/repository";
 import { refreshMarketPrices } from "./lib/market-data";
 import { localDate } from "./lib/ui-helpers";
@@ -28,7 +28,7 @@ export default function App() {
   const [query,setQuery] = useState("");
   const [error,setError] = useState("");
   const [notice,setNotice] = useState("");
-  const [loading,setLoading] = useState(false);
+  const [loading,setLoading] = useState(isSupabaseConfigured);
   const [saving,setSaving] = useState(false);
   const [priceRefreshing,setPriceRefreshing] = useState(false);
   const [authBusy,setAuthBusy] = useState(false);
