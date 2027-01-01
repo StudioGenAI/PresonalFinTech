@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, Banknote, ChartNoAxesCombined, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import type { PortfolioData } from "../types";
 import { allocationByClass, money, summarizePortfolio } from "../lib/finance";
 import { donutGradient } from "../lib/ui-helpers";
@@ -8,14 +8,15 @@ type Props = { data: PortfolioData; onAdd: (kind: "holding" | "transaction" | "c
 const colors = ["#6ca68a", "#b4c9a5", "#d6a86b", "#879ac0", "#c18d9d"];
 
 export function Overview({ data, onAdd }: Props) {
-  const [addOpen,setAddOpen] = useState(false);\n  const summary = useMemo(() => summarizePortfolio(data), [data]);
+  const [addOpen,setAddOpen] = useState(false);
+  const summary = useMemo(() => summarizePortfolio(data), [data]);
   const allocation = useMemo(() => allocationByClass(data), [data]);
   return <div className="page-stack">
-    <div className="page-heading"><div><h1>Overview</h1><p>Your portfolio at a glance.</p></div><div className="add-menu">
-      <button className="button button-primary" onClick={() => onAdd("holding")}><Plus size={16}/> Add</button>
-      <button className="button button-secondary" onClick={() => onAdd("transaction")}>Transaction</button>
-      <button className="button button-secondary" onClick={() => onAdd("cash")}>Account</button>
-    </div></div>
+    <div className="page-heading"><div><h1>Overview</h1><p>Your portfolio at a glance.</p></div>
+      <div className="add-menu"><button className="button button-primary" aria-expanded={addOpen} onClick={() => setAddOpen(!addOpen)}><Plus size={16}/> Add</button>
+        {addOpen && <div className="add-dropdown"><button onClick={() => {setAddOpen(false);onAdd("holding");}}>Investment</button><button onClick={() => {setAddOpen(false);onAdd("transaction");}}>Transaction</button><button onClick={() => {setAddOpen(false);onAdd("cash");}}>Account</button></div>}
+      </div>
+    </div>
     <section className="net-worth panel"><span>Net worth</span><strong>{money(summary.total)}</strong></section>
     <section className="summary-row">
       <article className="summary-item"><span>Investments</span><strong>{money(summary.investments)}</strong></article>
