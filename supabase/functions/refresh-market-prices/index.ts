@@ -1,87 +1,27 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
-
-type HoldingRow = { id: string; symbol: string };
-type Quote = { symbol: string; close?: number; found?: boolean; price_stale?: boolean };
-
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
+import{createClient}from"https://esm.sh/@supabase/supabase-js@2";
+import{corsOptionsResponse,jsonResponse,ProviderRequestError,refreshMarketPrices as runRefresh,validateBharatStockApiKey,type HoldingRow}from"../_shared/market-price-refresh.ts";
+async function fetchQuotes(symbols:string[],key:string,signal:AbortSignal):Promise<unknown>{
+ const url=new URL("https://bharatstockapi.com/v1/stocks/quotes");url.searchParams.set("symbols",symbols.join(","));
+ let response:Response;try{response=await fetch(url,{headers:{"X-API-Key":key,Accept:"application/json"},signal});}catch{throw new ProviderRequestError("provider_unavailable");}
+ if(!response.ok){if(response.status===429)throw new ProviderRequestError("http_429");if(response.status===401)throw new ProviderRequestError("http_401");if(response.status===403)throw new ProviderRequestError("http_403");throw new ProviderRequestError("http_other");}
+ try{return await response.json() as unknown;}catch{throw new ProviderRequestError("invalid_json");}
 }
-
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
-  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
-
-  const authorization = req.headers.get("Authorization");
-  if (!authorization?.startsWith("Bearer ")) return json({ error: "Sign-in required" }, 401);
-
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY");
-  const bharatStockKey = Deno.env.get("BHARATSTOCK_API_KEY");
-  if (!supabaseUrl || !supabaseAnonKey || !bharatStockKey) {
-    return json({ error: "Market-price service is not configured. Add its Supabase secrets first." }, 500);
-  }
-
-  const userClient = createClient(supabaseUrl, supabaseAnonKey, {
-    global: { headers: { Authorization: authorization } },
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const { data: userData, error: userError } = await userClient.auth.getUser();
-  if (userError || !userData.user) return json({ error: "Your session is invalid. Sign in again." }, 401);
-
-  const { data: holdings, error: holdingsError } = await userClient
-    .from("holdings")
-    .select("id,symbol")
-    .order("symbol", { ascending: true });
-  if (holdingsError) return json({ error: "Could not load your holdings." }, 500);
-
-  const rows = (holdings ?? []) as HoldingRow[];
-  const symbols = [...new Set(rows.map((row) => row.symbol.trim().toUpperCase()).filter(Boolean))];
-  if (symbols.length === 0) return json({ updated: 0, skipped: 0, message: "No holdings to refresh." });
-
-  let updated = 0;
-  let skipped = 0;
-  const updatedAt = new Date().toISOString();
-
-  // BharatStock accepts up to 50 symbols in a single batch request.
-  for (let index = 0; index < symbols.length; index += 50) {
-    const batch = symbols.slice(index, index + 50);
-    const url = new URL("https://bharatstockapi.com/v1/stocks/quotes");
-    url.searchParams.set("symbols", batch.join(","));
-    const response = await fetch(url, {
-      headers: { "X-API-Key": bharatStockKey, Accept: "application/json" },
-    });
-    if (!response.ok) {
-      const status = response.status;
-      if (status === 429) return json({ error: "BharatStock's daily request limit has been reached. Try again after its UTC reset." }, 429);
-      if (status === 401 || status === 403) return json({ error: "BharatStock rejected the API key or plan." }, 502);
-      return json({ error: `BharatStock request failed (HTTP ${status}).` }, 502);
-    }
-
-    const quotes = await response.json() as Quote[];
-    const bySymbol = new Map(quotes.map((quote) => [quote.symbol.toUpperCase(), quote]));
-    for (const row of rows.filter((holding) => batch.includes(holding.symbol.trim().toUpperCase()))) {
-      const quote = bySymbol.get(row.symbol.trim().toUpperCase());
-      if (!quote?.found || quote.price_stale || typeof quote.close !== "number" || !Number.isFinite(quote.close) || quote.close <= 0) {
-        skipped += 1;
-        continue;
-      }
-      const { error: updateError } = await userClient
-        .from("holdings")
-        .update({ current_price: quote.close, price_source: "bharatstock", price_updated_at: updatedAt })
-        .eq("id", row.id);
-      if (updateError) skipped += 1;
-      else updated += 1;
-    }
-  }
-
-  return json({ updated, skipped, retrieved_at: updatedAt });
-});
+async function handler(req:Request):Promise<Response>{
+ if(req.method==="OPTIONS")return corsOptionsResponse();
+ if(req.method!=="POST")return jsonResponse({error:"Method not allowed."},405);
+ const authorization=req.headers.get("Authorization");if(!authorization?.startsWith("Bearer "))return jsonResponse({error:"Sign-in required."},401);
+ let apiKey:string;try{apiKey=validateBharatStockApiKey(Deno.env.get("BHARATSTOCK_API_KEY"));}catch{return jsonResponse({error:"BharatStock API key is not set up correctly."},500);}
+ try{
+  const url=Deno.env.get("SUPABASE_URL");const anon=Deno.env.get("SUPABASE_ANON_KEY")??Deno.env.get("SUPABASE_PUBLISHABLE_KEY");
+  if(!url||!anon)return jsonResponse({error:"Market-price service is not configured."},500);
+  const client=createClient(url,anon,{global:{headers:{Authorization:authorization}},auth:{persistSession:false,autoRefreshToken:false}});
+  const{data:userData,error:authError}=await client.auth.getUser();if(authError||!userData.user)return jsonResponse({error:"Your session is invalid. Sign in again."},401);
+  const{data,error}=await client.from("holdings").select("id,symbol").order("symbol",{ascending:true});if(error)return jsonResponse({error:"Could not load your holdings."},500);
+  const result=await runRefresh((data??[]) as HoldingRow[],apiKey,{fetchQuotes,updateHolding:async(row,price,at)=>{
+   const{data:changed,error:updateError}=await client.from("holdings").update({current_price:price,price_source:"bharatstock",price_updated_at:at}).eq("id",row.id).select("id");
+   if(updateError)throw Error("database_update_failed");return Array.isArray(changed)&&changed.length>0;
+  }});
+  return jsonResponse(result);
+ }catch{return jsonResponse({error:"Market-price refresh failed. Please try again."},500);}
+}
+Deno.serve(handler);
