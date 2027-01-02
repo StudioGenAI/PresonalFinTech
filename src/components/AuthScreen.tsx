@@ -20,7 +20,7 @@ export function AuthScreen(props: Props) {
       <div className="auth-wordmark">atlas</div>
       <h1>{mode === "signin" ? "Sign in" : "Create account"}</h1>
       <label className="field"><span>Email</span><input type="email" autoComplete="email" value={email} onChange={e => onEmailChange(e.target.value)} required /></label>
-      <label className="field"><span>Password</span><input type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} minLength={8} value={password} onChange={e => onPasswordChange(e.target.value)} required /></label>
+      <label className="field"><span>Password</span><input type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} minLength={mode === "signup" ? 8 : undefined} value={password} onChange={e => onPasswordChange(e.target.value)} required /></label>
       {error && <p className="form-error" role="alert">{error}</p>}
       {notice && <p className="form-notice" role="status">{notice}</p>}
       <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}</button>

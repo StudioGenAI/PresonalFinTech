@@ -4,6 +4,7 @@ import type { Session } from "@supabase/supabase-js";
 import type { PortfolioData, TransactionType } from "./types";
 import { addAssetAccount, addHolding, addTransaction, demoData, loadPortfolio } from "./lib/repository";
 import { refreshMarketPrices } from "./lib/market-data";
+import { shouldClearPortfolio } from "./lib/auth-state";
 import { localDate } from "./lib/ui-helpers";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import { AuthScreen } from "./components/AuthScreen";
@@ -40,9 +41,14 @@ export default function App() {
     if (!supabase) return;
     let live = true;
     let initialSessionResolved = false;
+    let authStateObserved = false;
+    let previousUserId: string | null = null;
     const { data: listener } = supabase.auth.onAuthStateChange((_event,next) => {
       if (!live) return;
-      setData(emptyData);
+      authStateObserved = true;
+      const nextUserId = next?.user.id ?? null;
+      if (shouldClearPortfolio(previousUserId, nextUserId)) setData(emptyData);
+      previousUserId = nextUserId;
       setError("");
       setNotice("");
       setSession(next);
@@ -52,6 +58,7 @@ export default function App() {
       if (!live) return;
       if (sessionError) setError(sessionError.message);
       initialSessionResolved = true;
+      if (!authStateObserved) previousUserId = result.session?.user.id ?? null;
       setSession(result.session);
       setReady(true);
     }).catch(e => {
@@ -99,7 +106,14 @@ export default function App() {
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!session?.user.id || !supabase || !modal) return;
+    if (!isSupabaseConfigured || !supabase) {
+      setError("Preview mode is read-only. Connect Supabase and sign in to save records.");
+      return;
+    }
+    if (!session?.user.id || !modal) {
+      setError("Sign in to save records.");
+      return;
+    }
     setSaving(true); setError("");
     try {
       if (modal === "holding") {
