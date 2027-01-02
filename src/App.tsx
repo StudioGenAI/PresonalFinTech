@@ -1,58 +1,180 @@
 import { useEffect, useMemo, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
-import { Activity, ArrowDownLeft, ArrowUpRight, Banknote, Bell, ChartNoAxesCombined, ChevronDown, CircleHelp, Command, Download, Landmark, LayoutDashboard, LogOut, Menu, Plus, Search, Settings2, ShieldCheck, Sparkles, Wallet, X, RefreshCw } from "lucide-react";
+import type { FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
-import type { AssetClass, Holding, PortfolioData, TransactionType } from "./types";
-import { allocationByClass, holdingGain, holdingValue, money, positiveNumber, summarizePortfolio } from "./lib/finance";
+import type { PortfolioData, TransactionType } from "./types";
 import { addAssetAccount, addHolding, addTransaction, demoData, loadPortfolio } from "./lib/repository";
 import { refreshMarketPrices } from "./lib/market-data";
-import { donutGradient, localDate } from "./lib/ui-helpers";
+import { shouldClearPortfolio } from "./lib/auth-state";
+import { localDate } from "./lib/ui-helpers";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import { AuthScreen } from "./components/AuthScreen";
+import { Sidebar } from "./components/Sidebar";
+import { Overview } from "./components/Overview";
+import { Holdings } from "./components/Holdings";
+import { Transactions } from "./components/Transactions";
+import { Accounts } from "./components/Accounts";
+import { RecordModal, type ModalKind, type RecordFormState } from "./components/RecordModal";
 
-const assetClasses: AssetClass[] = ["Equity","ETF","Mutual fund","Fixed income","Cash","Bank","Physical asset","Digital asset","Other"];
-type ModalKind = "holding" | "cash" | "transaction" | null;
-const blankForm = () => ({name:"",symbol:"",assetClass:"Equity" as AssetClass,quantity:"",cost:"",price:"",value:"",type:"Buy" as TransactionType,amount:"",date:localDate(),description:""});
+const emptyData: PortfolioData = { holdings: [], transactions: [], accounts: [] };
+const blankForm = (): RecordFormState => ({name:"",symbol:"",assetClass:"Equity",quantity:"",cost:"",price:"",value:"",type:"Buy",amount:"",date:localDate(),description:""});
 
 export default function App() {
- const [session,setSession]=useState<Session|null>(null),[data,setData]=useState<PortfolioData>(demoData),[active,setActive]=useState("Overview"),[modal,setModal]=useState<ModalKind>(null),[menuOpen,setMenuOpen]=useState(false),[query,setQuery]=useState(""),[error,setError]=useState(""),[notice,setNotice]=useState(""),[loading,setLoading]=useState(false),[priceRefreshing,setPriceRefreshing]=useState(false),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[authMode,setAuthMode]=useState<"signin"|"signup">("signin"),[form,setForm]=useState(blankForm);
- useEffect(()=>{if(!supabase)return;supabase.auth.getSession().then(({data:r})=>setSession(r.session));const {data:l}=supabase.auth.onAuthStateChange((_e,s)=>setSession(s));return()=>l.subscription.unsubscribe()},[]);
- useEffect(()=>{let live=true;loadPortfolio(session?.user.id).then(d=>{if(live)setData(d)}).catch(e=>{if(live)setError(e instanceof Error?e.message:"Could not load portfolio")});return()=>{live=false}},[session]);
- const summary=useMemo(()=>summarizePortfolio(data),[data]),allocation=useMemo(()=>allocationByClass(data),[data]);
- const filtered=data.holdings.filter(h=>(h.symbol+" "+h.name+" "+h.assetClass).toLowerCase().includes(query.toLowerCase()));
- const showError=(e:unknown)=>setError(e instanceof Error?e.message:"Something went wrong");
- function openModal(kind: Exclude<ModalKind, null>) {
-  setForm({ ...blankForm(), assetClass: kind === "cash" ? "Bank" : "Equity" });
-  setError("");
-  setModal(kind);
- }
- async function refresh(){setLoading(true);try{setData(await loadPortfolio(session?.user.id));setNotice("Portfolio refreshed")}catch(e){showError(e)}finally{setLoading(false)}}
- async function refreshPrices(){if(!session?.access_token){setError("Sign in to refresh market prices.");return}setPriceRefreshing(true);setError("");setNotice("");try{const result=await refreshMarketPrices();setData(await loadPortfolio(session.user.id));setNotice(`Market prices updated for ${result.updated} holdings; ${result.skipped} skipped.`)}catch(e){showError(e)}finally{setPriceRefreshing(false)}}
- async function authenticate(e:FormEvent){e.preventDefault();if(!supabase)return;setError("");const r=authMode==="signin"?await supabase.auth.signInWithPassword({email,password}):await supabase.auth.signUp({email,password});if(r.error)setError(r.error.message);else setNotice(authMode==="signup"?"Check your email to confirm your account":"Signed in successfully")}
- async function save(e:FormEvent){e.preventDefault();setError("");if(!session?.user.id||!supabase){setError("Connect Supabase and sign in to save records. Preview mode is read-only.");return}try{if(modal==="holding"){const q=positiveNumber(form.quantity),c=positiveNumber(form.cost),p=positiveNumber(form.price);if(!form.name.trim()||!form.symbol.trim()||q===null||c===null||p===null)throw new Error("Enter a name, ticker, quantity, cost and price greater than zero.");await addHolding(session.user.id,{name:form.name.trim(),symbol:form.symbol.trim(),assetClass:form.assetClass,quantity:q,averageCost:c,currentPrice:p,currency:"INR"})}else if(modal==="cash"){const v=positiveNumber(form.value);if(!form.name.trim()||v===null)throw new Error("Enter an account name and positive value.");await addAssetAccount(session.user.id,{name:form.name.trim(),assetClass:form.assetClass,value:v,currency:"INR"})}else if(modal==="transaction"){const a=positiveNumber(form.amount);if(a===null||!form.description.trim())throw new Error("Enter a description and positive amount.");await addTransaction(session.user.id,{date:form.date,type:form.type,symbol:form.symbol||undefined,description:form.description.trim(),amount:a})}setData(await loadPortfolio(session.user.id));setModal(null);setForm(blankForm());setNotice("Record saved")}catch(e){showError(e)}}
- function exportCsv(){const rows=[["Symbol","Name","Asset class","Quantity","Average cost","Current price","Market value","Gain/Loss"],...data.holdings.map(h=>[h.symbol,h.name,h.assetClass,h.quantity,h.averageCost,h.currentPrice,holdingValue(h),holdingGain(h)])];const csv=rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\r\n");const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="atlas-holdings.csv";a.click();URL.revokeObjectURL(url)}
- const nav=[{name:"Overview",icon:LayoutDashboard},{name:"Investments",icon:ChartNoAxesCombined},{name:"Transactions",icon:Activity},{name:"Accounts & assets",icon:Landmark}];
- return <div className="app-shell">
- <aside className={"sidebar "+(menuOpen?"sidebar-open":"")}><div className="brand"><div className="brand-mark"><Command size={19}/></div><div><strong>atlas</strong><span>WEALTH OS</span></div><button className="icon-btn mobile-close" onClick={()=>setMenuOpen(false)} aria-label="Close menu"><X size={18}/></button></div>
- <div className="workspace"><div className="workspace-avatar">A</div><div className="workspace-copy"><b>Personal workspace</b><span>{session?"Secure account":"Preview workspace"}</span></div><ChevronDown size={15}/></div><p className="nav-caption">WORKSPACE</p><nav>{nav.map(n=><button key={n.name} className={"nav-item "+(active===n.name?"nav-active":"")} onClick={()=>{setActive(n.name);setMenuOpen(false)}}><n.icon size={18}/><span>{n.name}</span>{n.name==="Transactions"&&<span className="nav-count">{data.transactions.length}</span>}</button>)}</nav><p className="nav-caption nav-caption-lower">MANAGE</p><button className="nav-item" onClick={()=>setNotice("More settings will be added after review")}><Settings2 size={18}/><span>Settings</span></button><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={17}/><div><b>Your data, your control</b><span>Protected by row-level security</span></div></div><div className="profile"><div className="profile-avatar">A</div><div className="profile-copy"><b>{session?.user.email||"Guest preview"}</b><span>{session?"Supabase account":"Sample data only"}</span></div>{session&&<button className="icon-btn" aria-label="Sign out" onClick={()=>supabase?.auth.signOut()}><LogOut size={16}/></button>}</div></div></aside>
- {menuOpen&&<button className="scrim" aria-label="Close navigation" onClick={()=>setMenuOpen(false)}/>}
- <main className="main-area"><header className="topbar"><div className="topbar-left"><button className="icon-btn mobile-menu" aria-label="Open menu" onClick={()=>setMenuOpen(true)}><Menu size={20}/></button><span className="breadcrumb">Workspace</span><span className="breadcrumb-slash">/</span><b>{active}</b></div><div className="topbar-actions"><span className={"status-pill "+(isSupabaseConfigured?"status-connected":"")}><span/>{isSupabaseConfigured?"Supabase configured":"Preview mode"}</span><button className="icon-btn" aria-label="Help" onClick={()=>setNotice("Demo values are illustrative, not live market prices")}><CircleHelp size={18}/></button><button className="icon-btn" aria-label="Notifications" onClick={()=>setNotice("You are all caught up")}><Bell size={18}/></button><div className="top-avatar">A</div></div></header>
- <section className="content"><div className="welcome-row"><div><div className="eyebrow"><Sparkles size={13}/> YOUR FINANCIAL COMMAND CENTRE</div><h1>{active==="Overview"?"Good morning.":active}</h1><p className="subheading">{active==="Overview"?"A clearer picture of your money starts here.":active==="Investments"?"Track holdings and portfolio allocation.":active==="Transactions"?"A transparent history of money moving in and out.":"Your complete picture beyond the stock market."}</p></div><div className="welcome-actions"><button className="button button-secondary" onClick={exportCsv}><Download size={16}/> Export</button><button className="button button-primary" onClick={()=>openModal("holding")}><Plus size={17}/> Add holding</button></div></div>
- {(error||notice)&&<div className={"message "+(error?"message-error":"")} role="status">{error||notice}<button className="icon-btn" onClick={()=>{setError("");setNotice("")}} aria-label="Dismiss"><X size={15}/></button></div>}
- {!session&&isSupabaseConfigured&&<section className="auth-panel"><div><h2>Connect to your private workspace</h2><p>Sign in to load your records. Preview data is never uploaded.</p></div><form className="auth-form" onSubmit={authenticate}><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Email address" required/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Password (8+ characters)" minLength={8} required/><div className="auth-actions"><button className="button button-primary" type="submit">{authMode==="signin"?"Sign in":"Create account"}</button><button className="text-button" type="button" onClick={()=>setAuthMode(authMode==="signin"?"signup":"signin")}>{authMode==="signin"?"Create account":"I have an account"}</button></div></form></section>}
- {!isSupabaseConfigured&&<div className="demo-banner"><ShieldCheck size={16}/><span><b>Preview data</b> · Sample values only. Connect Supabase to save private records.</span></div>}
- {active==="Overview"&&<><section className="metric-grid"><Metric title="Total net assets" value={money(summary.total)} icon={<Wallet size={17}/>} foot={data.accounts.length+data.holdings.length+" tracked positions and accounts"} primary/><Metric title="Investment value" value={money(summary.investments)} icon={<ChartNoAxesCombined size={17}/>} foot={"Across "+data.holdings.length+" holdings"} change={summary.gainPercent.toFixed(2)+"% total return"}/><Metric title="Unrealised gain / loss" value={(summary.gain>=0?"+":"")+money(summary.gain)} icon={<Activity size={17}/>} foot={"Against "+money(summary.invested)+" invested"} change={Math.abs(summary.gainPercent).toFixed(2)+"% return"} positive={summary.gain>=0}/><Metric title="Cash & other assets" value={money(summary.otherAssets)} icon={<Banknote size={17}/>} foot="Bank, cash and other accounts" change={data.accounts.length+" accounts"}/></section><section className="dashboard-grid"><article className="panel"><div className="panel-heading"><div><h2>Portfolio overview</h2><p>Allocation by asset class</p></div><button className="icon-btn" aria-label="Refresh" onClick={refresh} disabled={loading}><RefreshCw size={16}/></button></div><div className="portfolio-chart"><div className="donut" style={{background:donutGradient(allocation.map(a=>a.value),summary.total)}}><div className="donut-inner"><span>Total assets</span><b>{money(summary.total)}</b></div></div><div className="allocation-legend">{allocation.map((a,i)=><div className="legend-row" key={a.name}><span className="legend-dot" style={{background:["#6ca68a","#b4c9a5","#d6a86b","#879ac0","#c18d9d"][i%5]}}/><span>{a.name}</span><b>{summary.total?(a.value/summary.total*100).toFixed(1):"0.0"}%</b></div>)}</div></div><div className="panel-footnote"><ShieldCheck size={14}/> Allocation uses entered values, not live prices.</div></article><article className="panel"><div className="panel-heading"><div><h2>Quick actions</h2><p>Keep your records up to date</p></div><Sparkles size={17}/></div><QuickAction icon={<ChartNoAxesCombined size={18}/>} title="Add an investment" subtitle="Stocks, ETFs, funds and more" onClick={()=>openModal("holding")}/><QuickAction icon={<ArrowDownLeft size={18}/>} title="Record a transaction" subtitle="Buy, sell, deposit or dividend" onClick={()=>openModal("transaction")}/><QuickAction icon={<Landmark size={18}/>} title="Add account or asset" subtitle="Cash, bank, physical or digital" onClick={()=>openModal("cash")}/><QuickAction icon={<Download size={18}/>} title="Export holdings" subtitle="Download a CSV snapshot" onClick={exportCsv}/></article></section></>}
- {active==="Investments"&&<section className="panel table-panel"><div className="panel-heading"><div><h2>All holdings</h2><p>Manually maintained prices · INR</p></div><button className="button button-secondary" onClick={refreshPrices} disabled={priceRefreshing||!session}><RefreshCw size={16}/> {priceRefreshing?"Refreshing…":"Refresh prices"}</button><button className="button button-primary" onClick={()=>openModal("holding")}><Plus size={16}/> Add holding</button></div><div className="table-tools"><div className="search-field"><Search size={16}/><input placeholder="Search holdings..." value={query} onChange={e=>setQuery(e.target.value)}/></div><span>{filtered.length} holdings</span></div><HoldingsTable holdings={filtered}/></section>}
- {active==="Transactions"&&<section className="panel table-panel"><div className="panel-heading"><div><h2>Recent transactions</h2><p>Latest recorded activity</p></div><button className="button button-primary" onClick={()=>openModal("transaction")}><Plus size={16}/> Add transaction</button></div><TransactionsTable data={data}/></section>}
- {active==="Accounts & assets"&&<section className="panel table-panel"><div className="panel-heading"><div><h2>Accounts & other assets</h2><p>Cash, bank accounts and assets outside the market</p></div><button className="button button-primary" onClick={()=>openModal("cash")}><Plus size={16}/> Add account</button></div>{data.accounts.map(a=><div className="asset-row" key={a.id}><span className="asset-icon"><Landmark size={17}/></span><span><b>{a.name}</b><small>{a.assetClass}</small></span><strong>{money(a.value,a.currency)}</strong></div>)}{!data.accounts.length&&<p className="empty-state">No accounts yet.</p>}</section>}
- <footer className="footer"><span>© 2026 Atlas Wealth OS</span><span><ShieldCheck size={13}/> Private by design</span><button onClick={()=>setNotice("All demo figures are illustrative. Verify every entered record.")}>Data disclaimer</button></footer></section></main>
- {modal&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(null)}}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className="modal-header"><div><h2 id="modal-title">{modal==="holding"?"Add investment":modal==="cash"?"Add account or asset":"Record transaction"}</h2><p>Saved only to your authenticated workspace.</p></div><button className="icon-btn" aria-label="Close dialog" onClick={()=>setModal(null)}><X size={19}/></button></div><form onSubmit={save} className="modal-form">
- {modal==="holding"&&<><Field label="Investment name"><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></Field><Field label="Ticker / symbol"><input value={form.symbol} onChange={e=>setForm({...form,symbol:e.target.value})} required/></Field><Field label="Asset class"><select value={form.assetClass} onChange={e=>setForm({...form,assetClass:e.target.value as AssetClass})}>{assetClasses.map(c=><option key={c}>{c}</option>)}</select></Field><div className="form-row"><Field label="Quantity"><input type="number" min="0.000001" step="any" value={form.quantity} onChange={e=>setForm({...form,quantity:e.target.value})} required/></Field><Field label="Average cost (₹)"><input type="number" min="0.01" step="any" value={form.cost} onChange={e=>setForm({...form,cost:e.target.value})} required/></Field></div><Field label="Current price (₹)"><input type="number" min="0.01" step="any" value={form.price} onChange={e=>setForm({...form,price:e.target.value})} required/></Field></>}
- {modal==="cash"&&<><Field label="Account / asset name"><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} required/></Field><Field label="Category"><select value={form.assetClass} onChange={e=>setForm({...form,assetClass:e.target.value as AssetClass})}>{assetClasses.filter(c=>!["Equity","ETF","Mutual fund"].includes(c)).map(c=><option key={c}>{c}</option>)}</select></Field><Field label="Current value (₹)"><input type="number" min="0.01" step="any" value={form.value} onChange={e=>setForm({...form,value:e.target.value})} required/></Field></>}
- {modal==="transaction"&&<><Field label="Description"><input value={form.description} onChange={e=>setForm({...form,description:e.target.value})} required/></Field><div className="form-row"><Field label="Type"><select value={form.type} onChange={e=>setForm({...form,type:e.target.value as TransactionType})}>{(["Buy","Sell","Deposit","Withdrawal","Dividend"] as TransactionType[]).map(t=><option key={t}>{t}</option>)}</select></Field><Field label="Date"><input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})} required/></Field></div><Field label="Amount (₹)"><input type="number" min="0.01" step="any" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})} required/></Field><Field label="Symbol (optional)"><input value={form.symbol} onChange={e=>setForm({...form,symbol:e.target.value})}/></Field></>}
- {error&&<p className="form-error">{error}</p>}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={()=>setModal(null)}>Cancel</button><button type="submit" className="button button-primary">Save record</button></div></form></section></div>}</div>;
+  const [session,setSession] = useState<Session|null>(null);
+  const [ready,setReady] = useState(!isSupabaseConfigured);
+  const [data,setData] = useState<PortfolioData>(isSupabaseConfigured ? emptyData : demoData);
+  const [active,setActive] = useState("Overview");
+  const [mobileOpen,setMobileOpen] = useState(false);
+  const [modal,setModal] = useState<ModalKind>(null);
+  const [form,setForm] = useState<RecordFormState>(blankForm);
+  const [query,setQuery] = useState("");
+  const [error,setError] = useState("");
+  const [notice,setNotice] = useState("");
+  const [loading,setLoading] = useState(isSupabaseConfigured);
+  const [saving,setSaving] = useState(false);
+  const [priceRefreshing,setPriceRefreshing] = useState(false);
+  const [authBusy,setAuthBusy] = useState(false);
+  const [email,setEmail] = useState("");
+  const [password,setPassword] = useState("");
+  const [authMode,setAuthMode] = useState<"signin"|"signup">("signin");
+
+  useEffect(() => {
+    if (!supabase) return;
+    let live = true;
+    let initialSessionResolved = false;
+    let authStateObserved = false;
+    let previousUserId: string | null = null;
+    const { data: listener } = supabase.auth.onAuthStateChange((_event,next) => {
+      if (!live) return;
+      authStateObserved = true;
+      const nextUserId = next?.user.id ?? null;
+      if (shouldClearPortfolio(previousUserId, nextUserId)) setData(emptyData);
+      previousUserId = nextUserId;
+      setError("");
+      setNotice("");
+      setSession(next);
+      if (initialSessionResolved) setReady(true);
+    });
+    supabase.auth.getSession().then(({data:result,error:sessionError}) => {
+      if (!live) return;
+      if (sessionError) setError(sessionError.message);
+      initialSessionResolved = true;
+      if (!authStateObserved) previousUserId = result.session?.user.id ?? null;
+      setSession(result.session);
+      setReady(true);
+    }).catch(e => {
+      if (live) { setError(e instanceof Error ? e.message : "Could not restore your session."); setReady(true); }
+    });
+    return () => { live = false; listener.subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (isSupabaseConfigured && !session) {
+      setData(emptyData);
+      setLoading(false);
+      return;
+    }
+    let live = true;
+    setLoading(true);
+    setError("");
+    loadPortfolio(session?.user.id).then(result => {
+      if (live) setData(result);
+    }).catch(e => {
+      if (live) { setData(emptyData); setError(e instanceof Error ? e.message : "Could not load your portfolio."); }
+    }).finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [ready,session?.user.id]);
+
+  const filtered = useMemo(() => data.holdings.filter(h => (h.symbol+" "+h.name+" "+h.assetClass).toLowerCase().includes(query.toLowerCase())), [data.holdings,query]);
+  function openModal(kind: Exclude<ModalKind,null>) {
+    setForm({...blankForm(),assetClass:kind==="cash"?"Bank":"Equity"});
+    setError("");
+    setModal(kind);
+  }
+  async function authenticate(event: FormEvent) {
+    event.preventDefault();
+    if (!supabase) return;
+    setAuthBusy(true); setError(""); setNotice("");
+    try {
+      const result = authMode === "signin"
+        ? await supabase.auth.signInWithPassword({email,password})
+        : await supabase.auth.signUp({email,password});
+      if (result.error) setError(result.error.message);
+      else if (authMode === "signup") { setNotice("Check your email to confirm your account."); setPassword(""); }
+    } catch(e) { setError(e instanceof Error ? e.message : "Authentication failed."); }
+    finally { setAuthBusy(false); }
+  }
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!isSupabaseConfigured || !supabase) {
+      setError("Preview mode is read-only. Connect Supabase and sign in to save records.");
+      return;
+    }
+    if (!session?.user.id || !modal) {
+      setError("Sign in to save records.");
+      return;
+    }
+    setSaving(true); setError("");
+    try {
+      if (modal === "holding") {
+        const quantity=Number(form.quantity), cost=Number(form.cost), price=Number(form.price);
+        if (!form.name.trim() || !form.symbol.trim() || ![quantity,cost,price].every(n=>Number.isFinite(n)&&n>0)) throw new Error("Enter a name, ticker, quantity, cost and price greater than zero.");
+        await addHolding(session.user.id,{name:form.name.trim(),symbol:form.symbol.trim(),assetClass:form.assetClass,quantity,averageCost:cost,currentPrice:price,currency:"INR"});
+      } else if (modal === "cash") {
+        const value=Number(form.value);
+        if (!form.name.trim() || !Number.isFinite(value) || value<=0) throw new Error("Enter an account name and positive value.");
+        await addAssetAccount(session.user.id,{name:form.name.trim(),assetClass:form.assetClass,value,currency:"INR"});
+      } else {
+        const amount=Number(form.amount);
+        if (!form.description.trim() || !Number.isFinite(amount) || amount<=0) throw new Error("Enter a description and positive amount.");
+        await addTransaction(session.user.id,{date:form.date,type:form.type as TransactionType,symbol:form.symbol||undefined,description:form.description.trim(),amount});
+      }
+      setData(await loadPortfolio(session.user.id));
+      setModal(null); setForm(blankForm()); setNotice("Record saved.");
+    } catch(e) { setError(e instanceof Error ? e.message : "Could not save record."); }
+    finally { setSaving(false); }
+  }
+  async function refresh() {
+    if (!session) return;
+    setLoading(true); setError("");
+    try { setData(await loadPortfolio(session.user.id)); }
+    catch(e) { setError(e instanceof Error ? e.message : "Could not refresh portfolio."); }
+    finally { setLoading(false); }
+  }
+  async function refreshPrices() {
+    if (!session) return;
+    setPriceRefreshing(true); setError(""); setNotice("");
+    try {
+      const result=await refreshMarketPrices();
+      setData(await loadPortfolio(session.user.id));
+      setNotice(`Market prices updated for ${result.updated} holdings; ${result.skipped} skipped.`);
+    } catch(e) { setError(e instanceof Error ? e.message : "Could not refresh market prices."); }
+    finally { setPriceRefreshing(false); }
+  }
+  function exportCsv() {
+    const rows=[["Symbol","Name","Asset class","Quantity","Average cost","Current price","Market value","Gain/Loss","Price source","Price updated at"],...data.holdings.map(h=>[h.symbol,h.name,h.assetClass,h.quantity,h.averageCost,h.currentPrice,h.quantity*h.currentPrice,h.quantity*(h.currentPrice-h.averageCost),h.priceSource||"manual",h.priceUpdatedAt||""])];
+    const csv=rows.map(row=>row.map(value=>'"'+String(value).replace(/"/g,'""')+'"').join(",")).join("\r\n");
+    const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+    const anchor=document.createElement("a"); anchor.href=url; anchor.download="atlas-holdings.csv"; anchor.click(); URL.revokeObjectURL(url);
+  }
+
+  if (!ready) return <main className="loading-screen">Loading…</main>;
+  if (isSupabaseConfigured && !session) return <AuthScreen mode={authMode} email={email} password={password} busy={authBusy} error={error} notice={notice} onEmailChange={setEmail} onPasswordChange={setPassword} onModeChange={()=>{setAuthMode(authMode==="signin"?"signup":"signin");setError("");setNotice("");}} onSubmit={authenticate}/>;
+
+  return <div className="app-shell">
+    <Sidebar active={active} email={session?.user.email||"Preview mode"} mobileOpen={mobileOpen} transactionCount={data.transactions.length} onNavigate={page=>{setActive(page);setMobileOpen(false);}} onSignOut={()=>{void supabase?.auth.signOut();}} onClose={()=>setMobileOpen(false)}/>
+    <main className="main-area"><header className="topbar"><button className="icon-btn mobile-menu" aria-label="Open navigation" onClick={()=>setMobileOpen(true)}>☰</button><span>{active}</span><span className="topbar-email">{session?.user.email||"Preview data"}</span></header>
+      <section className="content">
+        {(error||notice)&&<div className={`message ${error?"message-error":""}`} role={error?"alert":"status"}><span>{error||notice}</span>{error&&<button className="text-button" onClick={refresh}>Retry</button>}<button className="icon-btn" aria-label="Dismiss message" onClick={()=>{setError("");setNotice("");}}>×</button></div>}
+        {loading ? <div className="panel loading-panel">Loading portfolio…</div> : <>
+          {active==="Overview"&&<Overview data={data} onAdd={openModal}/>}
+          {active==="Investments"&&<Holdings holdings={filtered} query={query} onQuery={setQuery} onRefresh={refreshPrices} refreshing={priceRefreshing} onExport={exportCsv} onAdd={()=>openModal("holding")} canRefresh={Boolean(session)}/>}
+          {active==="Transactions"&&<Transactions data={data} onAdd={()=>openModal("transaction")}/>}
+          {active==="Accounts"&&<Accounts data={data} onAdd={()=>openModal("cash")}/>}
+        </>}
+        {!isSupabaseConfigured&&<p className="preview-note">Preview mode · Sample values only. Connect Supabase to save private records.</p>}
+      </section>
+    </main>
+    {modal&&<RecordModal kind={modal} form={form} onChange={setForm} onSubmit={save} onClose={()=>setModal(null)} error={error} busy={saving}/>}
+  </div>;
 }
-function Field({label,children}:{label:string;children:ReactNode}){return <label className="field">{label}{children}</label>}
-function Metric({title,value,icon,foot,change,primary,positive=true}:{title:string;value:string;icon:ReactNode;foot:string;change?:string;primary?:boolean;positive?:boolean}){return <article className={"metric-card "+(primary?"metric-primary":"")}><div className="metric-top"><span>{title}</span><span className="metric-icon">{icon}</span></div><div className="metric-value">{value}</div><div className="metric-foot">{foot}</div>{change&&<div className={"metric-change "+(primary?"":positive?"positive":"negative")}>{positive?<ArrowUpRight size={14}/>:<ArrowDownLeft size={14}/>} {change}</div>}</article>}
-function QuickAction({icon,title,subtitle,onClick}:{icon:ReactNode;title:string;subtitle:string;onClick:()=>void}){return <button className="quick-action" onClick={onClick}><span className="quick-icon">{icon}</span><span><b>{title}</b><small>{subtitle}</small></span><Plus size={16}/></button>}
-function HoldingsTable({holdings}:{holdings:Holding[]}){return <div className="table-scroll"><table><thead><tr><th>Asset</th><th>Quantity</th><th>Avg. cost</th><th>Price</th><th>Market value</th><th>Gain / loss</th></tr></thead><tbody>{holdings.map(h=><tr key={h.id}><td><div className="holding-name"><span className="ticker-badge">{h.symbol.slice(0,2)}</span><span><b>{h.name}</b><small>{h.symbol} · {h.assetClass}</small></span></div></td><td>{h.quantity}</td><td>{money(h.averageCost)}</td><td>{money(h.currentPrice)}</td><td className="cell-strong">{money(holdingValue(h))}</td><td className={holdingGain(h)>=0?"positive":"negative"}>{(holdingGain(h)>=0?"+":"")+money(holdingGain(h))}</td></tr>)}</tbody></table>{!holdings.length&&<p className="empty-state">No holdings match your search.</p>}</div>}
-function TransactionsTable({data}:{data:PortfolioData}){return <div className="table-scroll"><table><thead><tr><th>Date</th><th>Transaction</th><th>Type</th><th>Symbol</th><th>Amount</th></tr></thead><tbody>{data.transactions.map(t=><tr key={t.id}><td>{new Date(t.date+"T00:00:00").toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"})}</td><td><b>{t.description}</b></td><td><span className="type-pill">{t.type}</span></td><td>{t.symbol||"—"}</td><td className="cell-strong">{money(t.amount)}</td></tr>)}</tbody></table>{!data.transactions.length&&<p className="empty-state">No transactions recorded yet.</p>}</div>}
