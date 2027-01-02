@@ -1,5 +1,5 @@
-import{createClient}from"https://esm.sh/@supabase/supabase-js@2";
-import{corsOptionsResponse,jsonResponse,ProviderRequestError,refreshMarketPrices as runRefresh,validateBharatStockApiKey,type HoldingRow}from"../_shared/market-price-refresh.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { corsOptionsResponse, jsonResponse, ProviderRequestError, refreshMarketPrices as runRefresh, validateBharatStockApiKey, type HoldingRow } from "../_shared/market-price-refresh.ts";
 async function fetchQuotes(symbols:string[],key:string,signal:AbortSignal):Promise<unknown>{
  const url=new URL("https://bharatstockapi.com/v1/stocks/quotes");url.searchParams.set("symbols",symbols.join(","));
  let response:Response;try{response=await fetch(url,{headers:{"X-API-Key":key,Accept:"application/json"},signal});}catch{throw new ProviderRequestError("provider_unavailable");}
